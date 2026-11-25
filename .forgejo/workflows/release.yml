@@ -1,0 +1,182 @@
+name: release
+
+# Builds a release on Carino's own machines when a v* tag is pushed to Forgejo, and attaches every file to
+# the Forgejo release of that tag (ci/release-upload). Nothing goes to GitHub from here: check the
+# Forgejo release, then press publish with the tag (.forgejo/workflows/publish.yml). The Windows installers
+# are the one thing still built on GitHub (.github/workflows/desktop-build.yml, windows only), from that
+# published tag; they add themselves to the same GitHub release.
+#
+# This app is pure Electron — no runtime dependencies, no native modules — so building for a second
+# architecture is only electron-builder fetching the prebuilt Electron for that target triple. Each job
+# builds every architecture for its OS. (Carino DICOM cannot do this: its PyInstaller-frozen engine needs
+# one machine per architecture. Do not "unify" the two on that basis.)
+#
+#   linux: the Beelink's runner (docker). The arm64 AppImage, rpm and deb cross-build here.
+#   macos: the Mac's runner (git/mac-runner in carino/beelink). Both the arm64 and the Intel dmg and zip:
+#          the Intel ones cross-build on Apple Silicon. While the Mac sleeps this job waits for it; the
+#          Linux files are attached already.
+#
+# Signing is optional, as on GitHub: Forgejo secrets (carino org) CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID,
+# APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID. Unset = working, unsigned builds.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: docker
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # A release whose vendored bytes no longer match sbom.spdx.json would ship
+      # a bill of materials describing a different build. Node only, no install.
+      - name: Check the SBOM matches vendor/ and fonts/
+        run: node tools/make-sbom.mjs --check
+
+      # rpmbuild for the .rpm target (and rpm -qlp for the icon check); electron-builder brings its own fpm
+      # and appimagetool. dpkg-deb is already in the image.
+      - name: Install Linux packaging tools
+        run: apt-get update -qq && apt-get install -y -qq rpm >/dev/null
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+
+      # Both arch flags: without them only the runner's own architecture is built.
+      - name: Build
+        working-directory: desktop
+        run: npx --no-install electron-builder --linux --publish never --x64 --arm64
+
+      # The names come from desktop/package.json's explicit linux artifactName plus builder-util's
+      # per-format respelling: x64 is x86_64 for AppImage and rpm but amd64 for deb; arm64 is aarch64 for
+      # rpm alone.
+      - name: Verify everything was built
+        shell: bash
+        run: |
+          missing=0
+          for f in Carino-DICOM-Editor-1.3.0-x86_64.AppImage Carino-DICOM-Editor-1.3.0-arm64.AppImage \
+                   Carino-DICOM-Editor-1.3.0-x86_64.rpm Carino-DICOM-Editor-1.3.0-aarch64.rpm \
+                   Carino-DICOM-Editor-1.3.0-amd64.deb Carino-DICOM-Editor-1.3.0-arm64.deb; do
+            if [ -f "desktop/dist/$f" ]; then echo "ok       $f"; else echo "MISSING  $f"; missing=1; fi
+          done
+          ls -l desktop/dist; exit $missing
+
+      # The icon files existing is not the icon showing. A Linux dock pairs the
+      # window with its launcher by name: on X11 the window's class is the
+      # top-level productName, which StartupWMClass must repeat exactly; on
+      # Wayland the app ID comes from desktopName. When they disagree the dock
+      # draws a generic icon with every file in place, so this checks the names
+      # as well as the files.
+      - name: Verify the icon ships in every package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd desktop/dist
+          fail=0
+          bad() { echo "NO ICON: $*"; fail=1; }
+          wmclass=$(node -p 'require("../package.json").productName')
+          for deb in *.deb; do
+            dpkg-deb -c "$deb" | grep -F 'hicolor/256x256/apps/carino-dicom-editor.png' >/dev/null || bad "$deb: no hicolor icon"
+            entry=$(dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/applications/carino-dicom-editor.desktop)
+            grep -qx 'Icon=carino-dicom-editor' <<<"$entry" || bad "$deb: desktop entry has no Icon"
+            grep -qxF "StartupWMClass=$wmclass" <<<"$entry" || bad "$deb: StartupWMClass does not match the window"
+          done
+          for rpm in *.rpm; do
+            rpm -qlp "$rpm" 2>/dev/null | grep -F 'hicolor/256x256/apps/carino-dicom-editor.png' >/dev/null || bad "$rpm: no hicolor icon"
+          done
+          for asar in */resources/app.asar; do
+            name=$(node -e 'const a=require(process.argv[2]);console.log(JSON.parse(a.extractFile(process.argv[1],"package.json")).desktopName||"")' \
+              "$asar" "$PWD/../node_modules/@electron/asar")
+            [ "$name" = "carino-dicom-editor.desktop" ] || bad "$asar: desktopName is '$name'"
+          done
+          for img in *x86_64.AppImage; do
+            chmod +x "$img"
+            (cd "$(mktemp -d)" && "$OLDPWD/$img" --appimage-extract >/dev/null && [ -s squashfs-root/.DirIcon ]) || bad "$img: no .DirIcon"
+          done
+          [ $fail -eq 0 ] && echo "icon present in every package"
+          exit $fail
+
+      - uses: https://git.carino.systems/ci/release-upload@v1
+        with:
+          files: |
+            desktop/dist/*.AppImage
+            desktop/dist/*.rpm
+            desktop/dist/*.deb
+
+  macos:
+    runs-on: macos
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the SBOM matches vendor/ and fonts/
+        run: node tools/make-sbom.mjs --check
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+
+      # Only non-empty secrets are passed on: an empty CSC_LINK makes electron-builder fail instead of
+      # building unsigned.
+      - name: Configure code signing (only when secrets are set)
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            val="${!v}"
+            if [ -n "$val" ]; then
+              { echo "$v<<__EOF__"; printf '%s\n' "$val"; echo "__EOF__"; } >> "$GITHUB_ENV"
+              echo "signing: $v is set"
+            fi
+          done
+
+      # Both arch flags: without them only the runner's own architecture is built — that is why Carino
+      # DICOM's v1.1.0-rc02 went out with an arm64 dmg and no Intel one at all.
+      - name: Build
+        working-directory: desktop
+        run: npx --no-install electron-builder --mac --publish never --x64 --arm64
+
+      # A signature that no longer matches the bundle is invisible on the list of files: the dmg is there,
+      # and on Apple Silicon the app inside it will not open. So: every file, both architectures' icons and
+      # signatures, then start the one this Mac runs natively and make sure it stays up.
+      - name: Verify everything was built, has its icon, is signed, and that the app starts
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for f in Carino-DICOM-Editor-1.3.0-x64.dmg Carino-DICOM-Editor-1.3.0-arm64.dmg \
+                   Carino-DICOM-Editor-1.3.0-x64.zip Carino-DICOM-Editor-1.3.0-arm64.zip; do
+            if [ -f "desktop/dist/$f" ]; then echo "ok       $f"; else echo "MISSING  $f"; missing=1; fi
+          done
+          ls -l desktop/dist
+          [ "$missing" = 0 ] || exit 1
+          for app in desktop/dist/mac*/Carino-DICOM-Editor.app; do
+            echo "--- $app"
+            icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")
+            [ -s "$app/Contents/Resources/${icon%.icns}.icns" ] || { echo "NO ICON: CFBundleIconFile '$icon' is not in Resources"; exit 1; }
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|Format"
+          done
+          app=desktop/dist/mac-arm64/Carino-DICOM-Editor.app
+          "$app/Contents/MacOS/Carino-DICOM-Editor" & pid=$!
+          sleep 20
+          if kill -0 "$pid" 2>/dev/null; then echo "app still running after 20 s"; kill "$pid"
+          else st=0; wait "$pid" || st=$?; echo "app exited early with status $st"; exit 1; fi
+
+      - uses: https://git.carino.systems/ci/release-upload@v1
+        with:
+          files: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip

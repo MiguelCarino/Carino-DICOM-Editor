@@ -1,7 +1,11 @@
-name: Build desktop app
+name: Build desktop app (Windows)
 
-# Builds the Carino DICOM Editor desktop app for Linux, macOS and Windows.
-# One runner per OS, and each runner emits EVERY architecture for that OS: this
+# Only the Windows installers are built on GitHub now (2026-11-25): Linux and macOS are built on Carino's
+# own machines (.forgejo/workflows/release.yml) and arrive on GitHub with the release, when the tag is
+# published from Forgejo. This runs when that tag reaches GitHub and adds the two installers to the same
+# release (made first by whichever gets there first: this job or Forgejo's publish).
+#
+# Each OS's job emits EVERY architecture for that OS: this
 # app is pure Electron — no runtime dependencies, no native modules — so building
 # for a second architecture is only electron-builder fetching the prebuilt
 # Electron for that target triple, never compiling against the runner's own
@@ -59,22 +63,6 @@ jobs:
       # electron-builder once per arch (see the build step).
       matrix:
         include:
-          # Pinned like Retina and Carino DICOM: ubuntu-latest moved to an image with
-          # rpm 6, which the fpm electron-builder bundles cannot package for.
-          - os: ubuntu-24.04
-            expect: |
-              Carino-DICOM-Editor-1.3.0-x86_64.AppImage
-              Carino-DICOM-Editor-1.3.0-arm64.AppImage
-              Carino-DICOM-Editor-1.3.0-x86_64.rpm
-              Carino-DICOM-Editor-1.3.0-aarch64.rpm
-              Carino-DICOM-Editor-1.3.0-amd64.deb
-              Carino-DICOM-Editor-1.3.0-arm64.deb
-          - os: macos-latest
-            expect: |
-              Carino-DICOM-Editor-1.3.0-x64.dmg
-              Carino-DICOM-Editor-1.3.0-arm64.dmg
-              Carino-DICOM-Editor-1.3.0-x64.zip
-              Carino-DICOM-Editor-1.3.0-arm64.zip
           - os: windows-latest
             expect: |
               Carino-DICOM-Editor-Setup-1.3.0-x64.exe
@@ -93,11 +81,6 @@ jobs:
       # a bill of materials describing a different build. Node only, no install.
       - name: Check the SBOM matches vendor/ and fonts/
         run: node tools/make-sbom.mjs --check
-
-      # electron-builder needs rpmbuild to emit the .rpm on the Linux runner.
-      - name: Install Linux packaging tools
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y rpm
 
       - name: Install desktop dependencies
         working-directory: desktop
@@ -142,12 +125,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            npx --no-install electron-builder --publish never --win --x64
-            npx --no-install electron-builder --publish never --win --arm64
-          else
-            npx --no-install electron-builder --publish never --x64 --arm64
-          fi
+          npx --no-install electron-builder --publish never --win --x64
+          npx --no-install electron-builder --publish never --win --arm64
 
       - name: Verify this leg produced everything it promised
         shell: bash
@@ -193,73 +172,18 @@ jobs:
           cd desktop/dist
           fail=0
           bad() { echo "NO ICON: $*"; fail=1; }
-          case "$RUNNER_OS" in
-            Linux)
-              wmclass=$(node -p 'require("../package.json").productName')
-              for deb in *.deb; do
-                dpkg-deb -c "$deb" | grep -F 'hicolor/256x256/apps/carino-dicom-editor.png' >/dev/null || bad "$deb: no hicolor icon"
-                entry=$(dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/applications/carino-dicom-editor.desktop)
-                grep -qx 'Icon=carino-dicom-editor' <<<"$entry" || bad "$deb: desktop entry has no Icon"
-                grep -qxF "StartupWMClass=$wmclass" <<<"$entry" || bad "$deb: StartupWMClass does not match the window"
-              done
-              for rpm in *.rpm; do
-                rpm -qlp "$rpm" 2>/dev/null | grep -F 'hicolor/256x256/apps/carino-dicom-editor.png' >/dev/null || bad "$rpm: no hicolor icon"
-              done
-              for asar in */resources/app.asar; do
-                name=$(node -e 'const a=require(process.argv[2]);console.log(JSON.parse(a.extractFile(process.argv[1],"package.json")).desktopName||"")' \
-                  "$asar" "$PWD/../node_modules/@electron/asar")
-                [ "$name" = "carino-dicom-editor.desktop" ] || bad "$asar: desktopName is '$name'"
-              done
-              for img in *x86_64.AppImage; do
-                chmod +x "$img"
-                (cd "$(mktemp -d)" && "$OLDPWD/$img" --appimage-extract >/dev/null && [ -s squashfs-root/.DirIcon ]) || bad "$img: no .DirIcon"
-              done
-              ;;
-            macOS)
-              for app in mac*/*.app; do
-                icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")
-                [ -s "$app/Contents/Resources/${icon%.icns}.icns" ] || bad "$app: CFBundleIconFile '$icon' is not in Resources"
-              done
-              ;;
-            Windows)
-              # Electron's stock icon has no gold in it, ours is mostly gold:
-              # finding gold pixels in the exe's icon proves ours was embedded.
-              for exe in win*-unpacked/Carino-DICOM-Editor.exe; do
-                powershell -NoProfile -Command "
-                  Add-Type -AssemblyName System.Drawing
-                  \$b = [System.Drawing.Icon]::ExtractAssociatedIcon('$exe').ToBitmap(); \$n = 0
-                  for (\$x = 0; \$x -lt \$b.Width; \$x++) { for (\$y = 0; \$y -lt \$b.Height; \$y++) {
-                    \$p = \$b.GetPixel(\$x, \$y); if (\$p.A -gt 200 -and \$p.R -gt 180 -and \$p.G -gt 130 -and \$p.B -lt 90) { \$n++ } } }
-                  if (\$n -lt 20) { exit 1 }" || bad "$exe: the exe carries Electron's icon, not ours"
-              done
-              ;;
-          esac
+          # Electron's stock icon has no gold in it, ours is mostly gold:
+          # finding gold pixels in the exe's icon proves ours was embedded.
+          for exe in win*-unpacked/Carino-DICOM-Editor.exe; do
+            powershell -NoProfile -Command "
+              Add-Type -AssemblyName System.Drawing
+              \$b = [System.Drawing.Icon]::ExtractAssociatedIcon('$exe').ToBitmap(); \$n = 0
+              for (\$x = 0; \$x -lt \$b.Width; \$x++) { for (\$y = 0; \$y -lt \$b.Height; \$y++) {
+                \$p = \$b.GetPixel(\$x, \$y); if (\$p.A -gt 200 -and \$p.R -gt 180 -and \$p.G -gt 130 -and \$p.B -lt 90) { \$n++ } } }
+              if (\$n -lt 20) { exit 1 }" || bad "$exe: the exe carries Electron's icon, not ours"
+          done
           [ $fail -eq 0 ] && echo "icon present in every package"
           exit $fail
-
-      # A signature that no longer matches the bundle is invisible on this
-      # list of files: the dmg is there, and on Apple Silicon the app inside
-      # it will not open. Check both architectures' signatures, then start the
-      # one this runner can run natively and make sure it stays up.
-      - name: Verify the macOS app is signed and starts
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          for app in desktop/dist/mac*/Carino-DICOM-Editor.app; do
-            echo "--- $app"
-            codesign --verify --deep --strict --verbose=2 "$app"
-            codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|Format"
-          done
-          app=desktop/dist/mac-arm64/Carino-DICOM-Editor.app
-          "$app/Contents/MacOS/Carino-DICOM-Editor" & pid=$!
-          sleep 20
-          if kill -0 "$pid" 2>/dev/null; then
-            echo "app still running after 20 s"
-            kill "$pid"
-          else
-            st=0; wait "$pid" || st=$?; echo "app exited early with status $st"; exit 1
-          fi
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -267,11 +191,6 @@ jobs:
           name: carino-dicom-editor-${{ matrix.os }}
           if-no-files-found: error
           path: |
-            desktop/dist/*.AppImage
-            desktop/dist/*.rpm
-            desktop/dist/*.deb
-            desktop/dist/*.dmg
-            desktop/dist/*.zip
             desktop/dist/*.exe
 
   # A tag assembles its own release. Doing it by hand is what left this repo with
@@ -291,7 +210,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # merge-multiple flattens the three bundles into one directory. Safe here
+      # merge-multiple flattens the bundle into one directory. Safe here
       # because every filename carries its architecture, so nothing collides.
       - name: Collect every leg's installers
         uses: actions/download-artifact@v4
@@ -314,6 +233,7 @@ jobs:
             *)   flag="--latest" ;;
           esac
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Usually: Forgejo's publish made it first, with the Linux and macOS files in it.
             echo "release exists — replacing its assets"
             gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else

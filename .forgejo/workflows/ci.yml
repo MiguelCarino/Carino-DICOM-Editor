@@ -1,0 +1,45 @@
+# Forgejo CI (new, 2026-11-25; GitHub had none for this repo): on the Beelink's runner, for every branch
+# pushed to Forgejo, so a branch is checked before it is merged. The job image (node:22-bookworm) has Node,
+# which is all these need: no npm install, no browser.
+name: CI
+
+# The cheap gate. release.yml only fires on tags, which is right for a packaging
+# job and useless as a safety net: by the time a tag is cut, the change is weeks
+# old. It has no secrets and no write permission, so a fork PR running it is
+# harmless.
+#
+# Not here: the browser suites (tests/run.sh), which need a headless Chromium and
+# are run by hand (tests/README.md).
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: docker
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # A release whose vendored bytes no longer match sbom.spdx.json would ship
+      # a bill of materials describing a different build. The release legs check
+      # it too; here it fails on the branch that broke it, not on the tag.
+      - name: Check the SBOM matches vendor/ and fonts/
+        run: node tools/make-sbom.mjs --check
+
+      # The report file wiring (tests/node/report.test.mjs): plain Node, no browser.
+      # A glob, not the directory: Node 22 takes `--test tests/node/` as one file
+      # and fails.
+      - name: Node unit tests
+        shell: bash
+        run: node --test tests/node/*.test.mjs
