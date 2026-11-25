@@ -222,6 +222,51 @@ macOS, Windows and Linux are on the
 - The `#load=` handoff from Carino DICOM does not work in the desktop app because of CORS.
   Use the web version or the editor bundled with Carino DICOM instead.
 
+## Dependencies per platform
+
+**The editor:** any current browser, nothing to install. A local copy has to be served over HTTP
+(`python3 -m http.server`, then <http://localhost:8000>): from `file://` dcmjs never loads.
+
+| | Develop and test | Build the desktop app (Electron 31, `desktop/`) | Run the desktop app |
+|---|---|---|---|
+| **Linux** | Node 20+ (CI uses 22), Python 3, Chromium for `tests/run.sh` | Node 20+, `rpmbuild` for the `.rpm`; electron-builder brings the rest | nothing for the `.deb` and `.rpm`; FUSE 2 for the AppImage |
+| **macOS** | Node 20+, Python 3, Chromium (`CHROME=...`) | Node 20+ | nothing |
+| **Windows** | Node 20+ for the SBOM check and `tests/node`; `tests/run.sh` is bash and not run on Windows | Node 20+ | nothing |
+
+Each platform builds its own installers, every architecture at once (Linux: x64 and arm64 AppImage,
+`.rpm`, `.deb`; macOS: Apple silicon and Intel `.dmg` and `.zip`). Windows runs once per
+architecture, so each setup carries one:
+
+```
+cd desktop && npm install
+npx electron-builder --publish never --linux --x64 --arm64     # or --mac --x64 --arm64
+npx electron-builder --publish never --win --x64 && npx electron-builder --publish never --win --arm64
+```
+
+```
+# Fedora (on an Atomic desktop, inside a toolbox)
+sudo dnf install nodejs nodejs-npm python3 chromium rpm-build
+sudo dnf install fuse-libs                  # to run the AppImage
+# Debian 13 (Ubuntu 24.04's Node is 18: take Node 20+ from nodejs.org)
+sudo apt install nodejs npm python3 chromium rpm
+sudo apt install libfuse2t64                # to run the AppImage (libfuse2 on Debian 12)
+CHROME=chromium ./tests/run.sh              # Debian names the binary chromium, Fedora chromium-browser
+```
+
+On a Mac, with Homebrew only:
+
+```
+brew install node python
+brew install --cask ungoogled-chromium     # for tests/run.sh
+CHROME=/Applications/Chromium.app/Contents/MacOS/Chromium ./tests/run.sh
+```
+
+On Windows:
+
+```
+winget install --id OpenJS.NodeJS.LTS
+```
+
 ## Tests
 
 ```bash
