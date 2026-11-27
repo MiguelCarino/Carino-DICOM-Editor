@@ -19,29 +19,33 @@ release files.
 | Windows | x86-64 | `Carino-DICOM-Editor-Setup-<v>-x64.exe` | GitHub (windows-latest, Node 20) | `desktop-build.yml` on GitHub |
 | Windows | Arm64 | `Carino-DICOM-Editor-Setup-<v>-arm64.exe` | GitHub (windows-latest, Node 20) | `desktop-build.yml` on GitHub |
 
-No SHA256SUMS file and no SBOM are attached. The repository's `sbom.spdx.json` covers `vendor/` and `fonts/`
+Each Forgejo job attaches `SHA256SUMS-<job>.sig`: its files' hashes with the version and channel, signed with
+Carino's build key. No SBOM is attached. The repository's `sbom.spdx.json` covers `vendor/` and `fonts/`
 and every build checks it is current; the Electron dependencies are in `desktop/package-lock.json`.
+
+Testing builds: release.yml also builds `main` every night (09:00 UTC) when it has commits since the last
+one, and whenever it's started without a tag (`git/ci run Carino-DICOM-Editor release.yml`). Each is the
+Forgejo pre-release `testing-<YYYYMMDD>.<run>`, `<v>` = the newest tag, then `+testing.<YYYYMMDD>.<run>`
+(`1.2.0+testing.20261127.12`), given to electron-builder on its command line, never committed. The newest
+five are kept. They have the Linux and macOS files only: no Windows installers, since they never go to GitHub.
 
 ## Release a version
 
 1. Bump the version. It is written out in `desktop/package.json` (and `desktop/package-lock.json`) and in
-   the file names the verify steps check: both jobs of `.forgejo/workflows/release.yml` and the `expect`
-   list in `.github/workflows/desktop-build.yml`. A name left at the old version fails that job's "Verify"
-   step. `sbom.spdx.json` carries the version from `desktop/package.json`, so rewrite it with
+   the `expect` list in `.github/workflows/desktop-build.yml` (a name left at the old version fails its
+   "Verify" step). `.forgejo/workflows/release.yml` checks the tag is `desktop/package.json`'s version. `sbom.spdx.json` carries the version from `desktop/package.json`, so rewrite it with
    `node tools/make-sbom.mjs` (every build runs `node tools/make-sbom.mjs --check` first).
 2. Tag and push to Forgejo:
    ```bash
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
-   `linux` and `macos` run in parallel. The first to attach creates the Forgejo release (a pre-release when
-   the tag has a hyphen, e.g. `v1.4.0-rc1`); the other adds its files. While the Mac's runner is offline,
+   `plan` makes the Forgejo release (a pre-release when the tag has a hyphen, e.g. `v1.4.0-rc1`), then
+   `linux` and `macos` run in parallel and attach their files. While the Mac's runner is offline,
    `macos` waits in Forgejo and the Linux files are attached already. See the runs with
    `git/ci runs Carino-DICOM-Editor` (git/ci is in carino/beelink).
-3. Build a tag's files again: `release.yml` has `workflow_dispatch` with no inputs, so a `tag=` value is not
-   read by it, and ci/release-upload takes the tag from the ref being built (on a branch it stops with "not
-   building a tag"). Run it on the tag as the ref, `git/ci run Carino-DICOM-Editor release.yml vX.Y.Z`, or
-   re-run the tag's run from its page in Forgejo. unknown: whether Forgejo accepts a tag as the ref of a
-   dispatch (not tried). A re-run replaces files with the same name.
+3. Build a tag's files again: `git/ci run Carino-DICOM-Editor release.yml tag=vX.Y.Z` (without `tag`: a
+   testing build of `main`), or re-run the tag's run from its page in Forgejo. A re-run replaces files with
+   the same name.
 4. Publish to GitHub: Forgejo → Carino-DICOM-Editor → Actions → **publish** → Run workflow on the default
    branch, with **release** `vX.Y.Z` (`.forgejo/workflows/publish.yml`). It pushes the tag to GitHub (never
    forced) and creates or updates the GitHub release from the Forgejo one: name, notes, pre-release flag and
