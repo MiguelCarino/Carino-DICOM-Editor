@@ -243,6 +243,8 @@ npx electron-builder --publish never --linux --x64 --arm64     # or --mac --x64 
 npx electron-builder --publish never --win --x64 && npx electron-builder --publish never --win --arm64
 ```
 
+Build instructions: [BUILDING.md](BUILDING.md)
+
 ```
 # Fedora (on an Atomic desktop, inside a toolbox)
 sudo dnf install nodejs nodejs-npm python3 chromium rpm-build
