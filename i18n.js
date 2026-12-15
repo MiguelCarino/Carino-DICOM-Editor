@@ -12,6 +12,7 @@
 
 const I18N = {
     es: {
+        'JavaScript licence information': 'Información de licencias de JavaScript',
         // Report preview + change report (js/report-preview.js, js/changes.js)
         'Report preview': 'Vista previa del informe',
         'Close': 'Cerrar',
@@ -663,6 +664,7 @@ const I18N = {
         'Remove': 'Quitar',
     },
     'pt-BR': {
+        'JavaScript licence information': 'Informações de licença do JavaScript',
         // Report preview + change report (js/report-preview.js, js/changes.js)
         'Report preview': 'Pré-visualização do relatório',
         'Close': 'Fechar',
@@ -1306,6 +1308,7 @@ const I18N = {
         'Remove': 'Remover',
     },
     ja: {
+        'JavaScript licence information': 'JavaScriptのライセンス情報',
         // Report preview + change report (js/report-preview.js, js/changes.js)
         'Report preview': 'レポートのプレビュー',
         'Close': '閉じる',
@@ -1949,6 +1952,7 @@ const I18N = {
         'Remove': '削除',
     },
     ru: {
+        'JavaScript licence information': 'Сведения о лицензиях JavaScript',
         // Report preview + change report (js/report-preview.js, js/changes.js)
         'Report preview': 'Предпросмотр отчёта',
         'Close': 'Закрыть',
