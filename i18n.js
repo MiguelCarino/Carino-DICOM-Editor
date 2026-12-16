@@ -12,6 +12,7 @@
 
 const I18N = {
     es: {
+        'JavaScript: every script this page runs is free software, listed with its licence and source for GNU LibreJS.': 'JavaScript: cada script que ejecuta esta página es software libre, listado con su licencia y su código fuente para GNU LibreJS.',
         // Report preview + change report (js/report-preview.js, js/changes.js)
         'Report preview': 'Vista previa del informe',
         'Close': 'Cerrar',
@@ -663,6 +664,7 @@ const I18N = {
         'Remove': 'Quitar',
     },
     'pt-BR': {
+        'JavaScript: every script this page runs is free software, listed with its licence and source for GNU LibreJS.': 'JavaScript: cada script que esta página executa é software livre, listado com sua licença e seu código-fonte para o GNU LibreJS.',
         // Report preview + change report (js/report-preview.js, js/changes.js)
         'Report preview': 'Pré-visualização do relatório',
         'Close': 'Fechar',
@@ -1306,6 +1308,7 @@ const I18N = {
         'Remove': 'Remover',
     },
     ja: {
+        'JavaScript: every script this page runs is free software, listed with its licence and source for GNU LibreJS.': 'JavaScript：このページが実行するスクリプトはすべて自由ソフトウェアです。GNU LibreJS 向けに、それぞれのライセンスとソースを掲載しています。',
         // Report preview + change report (js/report-preview.js, js/changes.js)
         'Report preview': 'レポートのプレビュー',
         'Close': '閉じる',
@@ -1949,6 +1952,7 @@ const I18N = {
         'Remove': '削除',
     },
     ru: {
+        'JavaScript: every script this page runs is free software, listed with its licence and source for GNU LibreJS.': 'JavaScript: все скрипты этой страницы — свободные программы; их лицензии и исходный код перечислены для GNU LibreJS.',
         // Report preview + change report (js/report-preview.js, js/changes.js)
         'Report preview': 'Предпросмотр отчёта',
         'Close': 'Закрыть',
